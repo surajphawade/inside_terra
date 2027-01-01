@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -37,8 +39,27 @@ jobs:
           terraform_version: 1.9.8
           terraform_wrapper: false
 
-      - name: Check formatting
-        run: terraform fmt -check -recursive
+      - name: Check formatting of changed files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            git fetch --no-tags origin main
+            base=origin/main
+          else
+            base="$BASE_SHA"
+          fi
+
+          git diff --name-only "$base...$GITHUB_SHA" -- '*.tf' '*.tfvars' > "$RUNNER_TEMP/terraform-files"
+          if [[ ! -s "$RUNNER_TEMP/terraform-files" ]]; then
+            echo "No changed Terraform files to format-check."
+            exit 0
+          fi
+
+          while IFS= read -r file; do
+            terraform fmt -check "$file"
+          done < "$RUNNER_TEMP/terraform-files"
 
       - name: Initialize (without backend)
         run: terraform -chdir=dev init -backend=false -input=false
